@@ -689,7 +689,7 @@ async fn api_request_respects_the_access_level() {
     .await;
     assert_eq!(result.is_error, Some(false), "{}", text(&result));
 
-    // Запись и удаление: понятный отказ с нужным флагом.
+    // Запись и удаление: понятный отказ с нужным уровнем доступа.
     let result = call(
         &client,
         "api_request",
@@ -728,7 +728,7 @@ async fn api_request_respects_the_access_level() {
     .await;
     assert!(text(&result).contains("full URLs"));
 
-    // `api_search` находит выключенные операции и называет флаги.
+    // `api_search` находит выключенные операции и называет, что их включает.
     let result = call(&client, "api_search", json!({"query": "доска"})).await;
     assert_eq!(result.is_error, Some(false), "{}", text(&result));
     let value: Value = serde_json::from_str(&text(&result)).unwrap();
@@ -750,7 +750,7 @@ async fn api_request_respects_the_access_level() {
         .unwrap();
     assert_eq!(
         post["enable_with"],
-        "`write` access for the server's profile (`tracker-mcp ui`), --toolsets boards"
+        "`write` access and toolset `boards` for the server's profile (`tracker-mcp ui`)"
     );
 
     let result = call(&client, "api_search", json!({"query": "worklog"})).await;
@@ -770,7 +770,7 @@ async fn api_request_respects_the_access_level() {
 }
 
 #[tokio::test]
-async fn api_request_writes_with_flags() {
+async fn api_request_writes_with_write_access() {
     let api = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/v3/issues/TEST-1/worklog"))

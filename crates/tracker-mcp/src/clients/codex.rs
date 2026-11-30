@@ -44,9 +44,10 @@ pub struct PreviousEntry {
     pub own: bool,
 }
 
-/// Записывает `command` и `args` сервера в документ. Остальные записи не меняются; если
-/// `[mcp_servers.<имя>]` уже есть, таблица очищается и заполняется заново на том же месте
-/// (с теми же комментариями над заголовком).
+/// Записывает `command` и `args` сервера в документ. Остальные записи не меняются. Если
+/// `[mcp_servers.<имя>]` уже есть, она остаётся на своём месте (с комментариями над
+/// заголовком): у своей записи прочие ключи (`env`, таймауты, `enabled`) сохраняются, чужая
+/// заменяется целиком.
 pub fn apply_entry(
     doc: &mut DocumentMut,
     spec: &ServerSpec,
@@ -76,7 +77,9 @@ pub fn apply_entry(
                     .and_then(Item::as_str)
                     .is_some_and(is_own_command),
             };
-            table.clear();
+            if !previous.own {
+                table.clear();
+            }
             table.insert("command", value(spec.command.as_str()));
             table.insert("args", value(args));
             Some(previous)
@@ -140,15 +143,18 @@ pub fn register(
     );
     let foreign = previous.as_ref().is_some_and(|previous| !previous.own);
     if let Some(previous) = &previous {
-        let whose = if previous.own {
-            "tracker-mcp"
+        let keys = previous.keys.join(", ");
+        message.push_str(&if previous.own {
+            format!(
+                "\n\nIt updates `command` and `args` of the existing `{name}` entry \
+                 (tracker-mcp; keys: {keys}) and keeps the rest."
+            )
         } else {
-            "another server, not tracker-mcp"
-        };
-        message.push_str(&format!(
-            "\n\nIt replaces the existing `{name}` entry ({whose}; keys: {}).",
-            previous.keys.join(", ")
-        ));
+            format!(
+                "\n\nIt replaces the existing `{name}` entry (another server, not tracker-mcp; \
+                 keys: {keys})."
+            )
+        });
     }
     ui.say(&message);
     if foreign {
@@ -291,7 +297,7 @@ model = "gpt-5-mini"
     }
 
     #[test]
-    fn replaces_entry_and_preserves_everything_else() {
+    fn updates_own_entry_and_preserves_everything_else() {
         let mut doc: DocumentMut = EXISTING.parse().unwrap();
         let previous = apply_entry(&mut doc, &spec()).unwrap().unwrap();
         assert_eq!(previous.keys, ["command", "args", "env"]);
@@ -310,6 +316,7 @@ bearer_token_env_var = "LEGACY_TOKEN"
 [mcp_servers.tracker]
 command = "/usr/local/bin/tracker-mcp"
 args = ["serve", "--profile", "codex"]
+env = { SOME = "old-secret-value" }
 
 [profiles.fast]
 model = "gpt-5-mini"
@@ -350,7 +357,8 @@ model = "gpt-5-mini"
             let text = ui.text();
             assert!(
                 text.contains(
-                    "replaces the existing `tracker` entry (tracker-mcp; keys: command, args, env)"
+                    "updates `command` and `args` of the existing `tracker` entry (tracker-mcp; \
+                     keys: command, args, env)"
                 ),
                 "{text}"
             );

@@ -6,7 +6,7 @@
 | --- | --- |
 | `crates/tracker-api` | Спецификация Tracker API, генератор таблицы операций (`build.rs`, `build/`), исполнитель HTTP-запросов, хранилище токенов, IAM-токены через `yc` (`src/iam.rs`). |
 | `crates/tracker-mcp-core` | MCP-инструменты: реестр, уровни доступа, наборы, `api_request`, `api_search`, вырезание учётных данных, политика файлов. Не зависит от транспорта. |
-| `crates/tracker-mcp` | Бинарник: CLI (`serve`, `connect`, `auth`) и транспорты stdio и HTTP (`src/cli/serve/http_server.rs`). |
+| `crates/tracker-mcp` | Бинарник: CLI (`serve`, `connect`, `auth`, `tools`, `call`, `ui`) и транспорты stdio и HTTP (`src/cli/serve/http_server.rs`). |
 
 ## Сборка и проверки
 

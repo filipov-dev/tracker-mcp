@@ -1,4 +1,4 @@
-# Dockerfile копирует только Cargo.toml, Cargo.lock и crates/; остальное в контекст не нужно.
+# Dockerfile копирует только Cargo.toml, Cargo.lock, crates/ и docker/; остальное в контекст не нужно.
 target
 **/target
 .git
@@ -8,6 +8,7 @@ target
 **/__pycache__
 docs
 scripts
+/http*.toml
 *.md
 !crates/**/*.md
 .env

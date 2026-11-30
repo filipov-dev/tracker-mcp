@@ -1,4 +1,4 @@
-//! `serve --http` настоящим бинарником с логами уровня `trace`: токен и ID организации из
+//! `serve --http-config` настоящим бинарником с логами уровня `trace`: токен и ID организации из
 //! заголовков запросов не попадают ни в stderr, ни в stdout.
 //!
 //! Отдельный процесс, а не подписчик `tracing` внутри тестов: при параллельных тестах кеш
@@ -32,15 +32,12 @@ fn rpc(id: u64, method: &str, params: Value) -> Value {
 
 #[tokio::test]
 async fn token_and_org_never_appear_in_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("http.toml");
+    std::fs::write(&config, "listen = \"127.0.0.1:0\"\nlog_level = \"trace\"\n").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_tracker-mcp"))
-        .args([
-            "serve",
-            "--http",
-            "--listen",
-            "127.0.0.1:0",
-            "--log-level",
-            "trace",
-        ])
+        .args(["serve", "--http-config"])
+        .arg(&config)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

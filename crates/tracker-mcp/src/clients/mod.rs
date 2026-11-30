@@ -7,8 +7,7 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use clap::ValueEnum;
-
-use crate::profiles::ProfileSettings;
+use mcp_kit::registrations::serve_args;
 
 /// Абсолютный путь к бинарнику для тестов. В Windows путь без буквы диска не абсолютный,
 /// поэтому `/usr/local/bin/...` там не годится.
@@ -101,12 +100,7 @@ pub struct ServerSpec {
 impl ServerSpec {
     /// `exe` — абсолютный путь к бинарнику. Путь не канонизируется: при установке через
     /// Homebrew symlink в `bin/` переживает обновление версии, а путь в `Cellar` — нет.
-    pub fn new(
-        name: &str,
-        exe: &Path,
-        profile: &str,
-        settings: &ProfileSettings,
-    ) -> anyhow::Result<Self> {
+    pub fn new(name: &str, exe: &Path, profile: &str) -> anyhow::Result<Self> {
         validate_server_name(name)?;
         if !exe.is_absolute() {
             bail!("executable path `{}` is not absolute", exe.display());
@@ -115,24 +109,10 @@ impl ServerSpec {
             .to_str()
             .with_context(|| format!("executable path `{}` is not valid UTF-8", exe.display()))?
             .to_owned();
-
-        let mut args = vec![
-            "serve".to_owned(),
-            "--profile".to_owned(),
-            profile.to_owned(),
-        ];
-        // Флагов доступа нет: права — настройка профиля, флаги `serve` их только сужают.
-        if !settings.toolsets.is_empty() {
-            args.push("--toolsets".to_owned());
-            args.push(settings.toolsets.join(","));
-        }
-        if settings.dynamic_toolsets {
-            args.push("--dynamic-toolsets".to_owned());
-        }
         Ok(Self {
             name: name.to_owned(),
             command,
-            args,
+            args: serve_args(profile),
         })
     }
 
@@ -190,40 +170,18 @@ mod tests {
     #[test]
     fn server_spec_args() {
         let exe = PathBuf::from(TEST_EXE);
-        let spec = ServerSpec::new("tracker", &exe, "codex", &ProfileSettings::default()).unwrap();
+        let spec = ServerSpec::new("tracker", &exe, "codex").unwrap();
         assert_eq!(spec.name, "tracker");
         assert_eq!(spec.command, TEST_EXE);
         assert_eq!(spec.args, ["serve", "--profile", "codex"]);
-
-        let settings = ProfileSettings {
-            allow_write: true,
-            allow_destructive: true,
-            toolsets: vec!["issues".into(), "queues".into()],
-            dynamic_toolsets: true,
-            ..ProfileSettings::default()
-        };
-        let spec = ServerSpec::new("tracker", &exe, "ci", &settings).unwrap();
-        // Права профиля в регистрацию не попадают.
-        assert_eq!(
-            spec.args,
-            [
-                "serve",
-                "--profile",
-                "ci",
-                "--toolsets",
-                "issues,queues",
-                "--dynamic-toolsets"
-            ]
-        );
     }
 
     #[test]
     fn server_spec_requires_absolute_path_and_valid_name() {
-        let settings = ProfileSettings::default();
-        assert!(ServerSpec::new("tracker", Path::new("tracker-mcp"), "x", &settings).is_err());
+        assert!(ServerSpec::new("tracker", Path::new("tracker-mcp"), "x").is_err());
         let exe = PathBuf::from(TEST_EXE);
         for bad in ["", "-x", "a b", "a.b", "a/b", "трекер", &"x".repeat(65)] {
-            assert!(ServerSpec::new(bad, &exe, "x", &settings).is_err(), "{bad}");
+            assert!(ServerSpec::new(bad, &exe, "x").is_err(), "{bad}");
         }
         for good in ["tracker", "tracker_2", "my-tracker"] {
             validate_server_name(good).unwrap();

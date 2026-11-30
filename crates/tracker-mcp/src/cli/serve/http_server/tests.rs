@@ -278,7 +278,7 @@ async fn foreign_host_and_origin_are_403_even_without_token() {
         assert_eq!(response.status().as_u16(), 403, "authed={authed}");
         assert!(response.headers().get("www-authenticate").is_none());
         let body = response.text().await.unwrap();
-        assert!(body.contains("--allowed-host"), "{body}");
+        assert!(body.contains("`allowed_hosts`"), "{body}");
     }
 
     for (origin, expected) in [
@@ -318,7 +318,7 @@ async fn origin_is_rejected_by_default() {
     )
     .await;
     assert_eq!(status, 403, "{body}");
-    assert!(body.contains("--allowed-origin"), "{body}");
+    assert!(body.contains("`allowed_origins`"), "{body}");
 }
 
 #[tokio::test]
@@ -418,7 +418,7 @@ async fn initialize_and_tools_have_no_local_machine_features() {
     let init: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "tracker-mcp");
     let instructions = init["result"]["instructions"].as_str().unwrap();
-    for absent in ["auth login", "--allow-path", "allowed directories"] {
+    for absent in ["auth login", "tracker-mcp ui", "allowed directories"] {
         assert!(!instructions.contains(absent), "{absent}");
     }
     assert!(instructions.contains("HTTP mode"), "{instructions}");

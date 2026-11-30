@@ -3,10 +3,9 @@
 //!
 //! Файл пользователя `tools.toml` лежит в каталоге конфигурации рядом с `profiles.toml`
 //! (`~/.config/tracker-mcp/tools.toml`, с учётом `XDG_CONFIG_HOME` и `%APPDATA%`) и читается
-//! в stdio-режиме всегда, если он есть. Другие файлы (например, из репозитория проекта) —
-//! только по явному `--tools-file`: файл из клонированного репозитория — недоверенный ввод и
-//! не должен молча добавлять инструменты. HTTP-режим читает только `--tools-file`: он
-//! собирается из флагов, без каталога конфигурации.
+//! в stdio-режиме всегда, если он есть. Другие файлы — только из настройки `tools_file`
+//! профиля, а в HTTP-режиме — только из поля `tools_file` файла `--http-config`. Файл из
+//! клонированного репозитория — недоверенный ввод и не должен молча добавлять инструменты.
 //!
 //! Проверку определений и имён выполняет ядро (`tracker_mcp_core::custom_tools`).
 
@@ -17,42 +16,47 @@ use clap::{Args, Subcommand};
 use tracker_mcp_core::custom_tools::check_names;
 use tracker_mcp_core::{CustomTool, CustomToolsFile, access_name};
 
-use crate::profiles::ProfileRepo;
+use crate::profiles::{DEFAULT_PROFILE, ProfileRepo};
 
 /// Имя файла пользовательских инструментов в каталоге конфигурации.
 pub const TOOLS_FILE: &str = "tools.toml";
 
 #[derive(Debug, Subcommand)]
 pub enum ToolsCommand {
-    /// List the custom tools defined in the user file and in --tools-file files.
-    List(FilesArgs),
-    /// Validate custom tool files: operations, fixed arguments, `jq` filters and names.
-    Check(FilesArgs),
+    /// List the custom tools of a profile.
+    List(ToolsArgs),
+    /// Validate the custom tools of a profile: operations, fixed arguments, `jq` filters and
+    /// names.
+    Check(ToolsArgs),
 }
 
 #[derive(Debug, Args)]
 #[command(after_help = "\
-The user file tools.toml next to profiles.toml (~/.config/tracker-mcp/tools.toml) is always \
-read when it exists. Pass the same --tools-file options as to `serve` to include more files.")]
-pub struct FilesArgs {
-    /// Additional custom tools file, as passed to `serve --tools-file`. Repeatable.
-    #[arg(long, value_name = "PATH")]
-    pub tools_file: Vec<PathBuf>,
+Custom tools come from the user file tools.toml next to profiles.toml \
+(~/.config/tracker-mcp/tools.toml), when it exists, and from the custom tools files of the \
+profile, which are set with `tracker-mcp ui`.")]
+pub struct ToolsArgs {
+    /// Profile with the custom tools files.
+    #[arg(long, default_value = DEFAULT_PROFILE)]
+    pub profile: String,
 }
 
 pub fn run(command: ToolsCommand) -> anyhow::Result<()> {
     let repo = ProfileRepo::open_default()?;
     let default = user_tools_file(&repo);
-    match command {
-        ToolsCommand::List(args) => {
-            let tools = load(Some(&default), &args.tools_file)?;
-            print!("{}", render(&tools, &default));
+    let (ToolsCommand::List(args) | ToolsCommand::Check(args)) = &command;
+    let config = repo.get_or_default(&args.profile)?.config();
+    config
+        .validate()
+        .map_err(|err| anyhow!("invalid settings of profile `{}`: {err}", args.profile))?;
+    let tools = load(Some(&default), &config.tools_file)?;
+    print!(
+        "{}",
+        match command {
+            ToolsCommand::List(_) => render(&tools, &default),
+            ToolsCommand::Check(_) => check_report(&tools, &default, &config.tools_file),
         }
-        ToolsCommand::Check(args) => {
-            let tools = load(Some(&default), &args.tools_file)?;
-            print!("{}", check_report(&tools, &default, &args.tools_file));
-        }
-    }
+    );
     Ok(())
 }
 
@@ -64,7 +68,7 @@ pub fn user_tools_file(repo: &ProfileRepo) -> PathBuf {
 }
 
 /// Загружает инструменты из файла пользователя `default` (если он есть) и из `extra`
-/// (обязательны). Один и тот же файл, переданный дважды, читается один раз.
+/// (обязательны). Один и тот же файл, указанный дважды, читается один раз.
 pub fn load(default: Option<&Path>, extra: &[PathBuf]) -> anyhow::Result<Vec<CustomTool>> {
     let default = default.filter(|path| path.exists());
     let mut tools = Vec::new();
@@ -130,8 +134,8 @@ fn render(tools: &[CustomTool], default: &Path) -> String {
         ));
     }
     out.push_str(
-        "\nTools above the server's access level (the access of the profile, set with \
-         `tracker-mcp ui`) are not registered.\n",
+        "\nTools above the access of the profile (set with `tracker-mcp ui`) are not \
+         registered.\n",
     );
     out
 }
@@ -253,7 +257,7 @@ args = { issueId = "TEST-1" }
         let err = load(None, &[missing]).unwrap_err().to_string();
         assert!(err.contains("cannot read"), "{err}");
 
-        // Файл пользователя, переданный ещё и через `--tools-file`, читается один раз.
+        // Файл пользователя, указанный ещё и в профиле, читается один раз.
         let user = write(dir.path(), "tools.toml", SAMPLE);
         assert_eq!(
             load(Some(&user), std::slice::from_ref(&user))

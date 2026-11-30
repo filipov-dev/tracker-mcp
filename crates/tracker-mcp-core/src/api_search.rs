@@ -1,7 +1,7 @@
 //! Инструмент `api_search`: поиск по всем операциям Tracker API.
 //!
-//! Ищет и по незарегистрированным операциям (выше `max_access` или вне `--toolsets`), чтобы
-//! агент мог узнать, что операция существует и какой флаг её включает, а не изобретал обходные
+//! Ищет и по незарегистрированным операциям (выше `max_access` или вне включённых наборов),
+//! чтобы агент мог узнать, что операция существует и что её включает, а не изобретал обходные
 //! пути. Работает локально по таблице операций, в API не обращается.
 //!
 //! Оценка простая и предсказуемая: запрос делится на слова (всё, что не буква и не цифра, —
@@ -28,7 +28,9 @@ use tracker_api::spec::{OperationDef, find, operations};
 
 use crate::dynamic_toolsets::ENABLE_TOOLSET_TOOL;
 use crate::error::ToolError;
-use crate::registry::{ToolRegistry, access_name, access_requirement, uses_local_files};
+use crate::registry::{
+    ToolRegistry, access_hint, access_name, settings_change, settings_place, uses_local_files,
+};
 use crate::toolsets::available_toolsets;
 
 /// Имя инструмента.
@@ -160,7 +162,7 @@ pub fn api_search_tool() -> Tool {
         full input schema of one operation.\n\n\
         If the tool is registered, call it directly. If only its toolset is disabled, enable it \
         with `enable_toolset` when the server offers that tool, or call the same method and \
-        path with `api_request`, or ask the user to add the toolset. If it needs a higher \
+        path with `api_request`, or ask the user to enable the toolset. If it needs a higher \
         access level, ask the user to allow it as `enable_with` and `note` say. Registered tools \
         and `api_request` accept an optional `jq` filter to shrink the response.\n\n\
         Access: read-only (does not call the API).";
@@ -450,8 +452,8 @@ fn describe(name: &str, registry: &ToolRegistry) -> Result<String, ToolError> {
 }
 
 /// `registered`, а для незарегистрированных — что их включает (`enable_with`) и что делать
-/// (`note`). Уровень доступа локального сервера — право профиля (`tracker-mcp ui`), в
-/// HTTP-режиме — флаг `serve --http`; наборы — всегда `--toolsets`.
+/// (`note`). Настройки локального сервера — в профиле (`tracker-mcp ui`), HTTP-сервера — в
+/// его файле ([`settings_place`]).
 fn insert_availability(entry: &mut Map<String, Value>, op: &OperationDef, registry: &ToolRegistry) {
     let registered = registry.get(op.tool_name).is_some();
     entry.insert("registered".into(), json!(registered));
@@ -465,13 +467,13 @@ fn insert_availability(entry: &mut Map<String, Value>, op: &OperationDef, regist
         );
         return;
     }
-    let mut flags = Vec::new();
+    let mut needs = Vec::new();
     let access_ok = registry.max_access().allows(op.access);
     if !access_ok {
-        flags.push(access_requirement(op.access, registry.local_files()));
+        needs.push(format!("`{}` access", access_name(op.access)));
     }
     if registry.is_dynamic() {
-        // Набор агент включает сам; флаг нужен только для уровня доступа.
+        // Набор агент включает сам; пользователь нужен только для уровня доступа.
         if access_ok {
             entry.insert(
                 "enable_with".into(),
@@ -490,20 +492,25 @@ fn insert_availability(entry: &mut Map<String, Value>, op: &OperationDef, regist
             return;
         }
     } else if !registry.toolset_enabled(op.toolset) {
-        flags.push(format!("--toolsets {}", op.toolset));
+        needs.push(format!("toolset `{}`", op.toolset));
     }
-    let separator = if registry.local_files() { ", " } else { " " };
-    entry.insert("enable_with".into(), json!(flags.join(separator)));
+    let local = registry.local_files();
+    entry.insert(
+        "enable_with".into(),
+        json!(format!("{} {}", needs.join(" and "), settings_place(local))),
+    );
     let note = if access_ok {
-        "Its toolset is not enabled: call the same method and path with `api_request`, or ask \
-         the user to add the toolset to --toolsets."
-    } else if registry.local_files() {
-        "Needs a higher access level than this server allows: ask the user to allow the access \
-         in `enable_with` for the server's profile with `tracker-mcp ui` and restart the MCP \
-         client, if the change is intended."
+        format!(
+            "Its toolset is not enabled: call the same method and path with `api_request`, or \
+             ask the user to enable the toolset {}.",
+            settings_change(local)
+        )
     } else {
-        "Needs a higher access level than this server allows: ask the user to restart the server \
-         with the flag in `enable_with` if the change is intended."
+        format!(
+            "Needs a higher access level than this server allows: if the change is intended, \
+             ask the user to {}.",
+            access_hint(op.access, local)
+        )
     };
     entry.insert("note".into(), json!(note));
 }
@@ -694,7 +701,7 @@ mod tests {
     }
 
     #[test]
-    fn results_show_registration_and_flags() {
+    fn results_show_registration_and_what_enables_it() {
         let read = registry(AccessLevel::Read, None);
         let result = run(json!({"query": "worklog", "limit": 10}), &read).unwrap();
         let entries = result["results"].as_array().unwrap();
@@ -733,27 +740,31 @@ mod tests {
         assert_eq!(list["registered"], true);
         assert!(list.get("enable_with").is_none());
 
-        // Набор выключен: флаг набора и подсказка про `api_request`.
+        // Набор выключен: набор и подсказка про `api_request`.
         let gaps = registry(AccessLevel::Read, Some(&["gaps"]));
         let result = run(json!({"query": "доска"}), &gaps).unwrap();
         let first = &result["results"][0];
         assert_eq!(first["registered"], false);
-        let flags = first["enable_with"].as_str().unwrap();
-        assert!(flags.contains("--toolsets boards"), "{first}");
+        let needs = first["enable_with"].as_str().unwrap();
+        assert!(needs.contains("toolset `boards`"), "{first}");
         let reads = result["results"]
             .as_array()
             .unwrap()
             .iter()
             .find(|r| r["access"] == "read-only")
             .unwrap();
-        assert_eq!(reads["enable_with"], "--toolsets boards");
+        assert_eq!(
+            reads["enable_with"],
+            "toolset `boards` for the server's profile (`tracker-mcp ui`)"
+        );
         assert!(reads["note"].as_str().unwrap().contains("api_request"));
 
-        // Выше уровня и вне набора — оба флага.
+        // Выше уровня и вне набора — и то и другое.
         let result = run(json!({"tool_name": "delete_board"}), &gaps).unwrap();
         assert_eq!(
             result["enable_with"],
-            "`destructive` access for the server's profile (`tracker-mcp ui`), --toolsets boards"
+            "`destructive` access and toolset `boards` for the server's profile \
+             (`tracker-mcp ui`)"
         );
     }
 
@@ -778,7 +789,7 @@ mod tests {
                 .contains("`enable_toolset`")
         );
 
-        // Выше уровня доступа — только флаг сервера, без `--toolsets`.
+        // Выше уровня доступа — только уровень: набор агент включит сам.
         let result = run(json!({"tool_name": "create_issue"}), &dynamic).unwrap();
         assert_eq!(
             result["enable_with"],
@@ -801,7 +812,7 @@ mod tests {
     }
 
     #[test]
-    fn remote_server_names_the_server_flags() {
+    fn remote_server_names_its_config_file() {
         let remote = ToolRegistry::new(&ServerOptions {
             max_access: AccessLevel::Read,
             toolsets: Some(vec!["gaps".into()]),
@@ -812,14 +823,11 @@ mod tests {
         let result = run(json!({"tool_name": "delete_board"}), &remote).unwrap();
         assert_eq!(
             result["enable_with"],
-            "--allow-destructive --toolsets boards"
+            "`destructive` access and toolset `boards` in the HTTP config file of the server"
         );
-        assert!(
-            result["note"]
-                .as_str()
-                .unwrap()
-                .contains("restart the server")
-        );
+        let note = result["note"].as_str().unwrap();
+        assert!(note.contains("restart the server"), "{note}");
+        assert!(!note.contains("tracker-mcp ui"), "{note}");
     }
 
     #[test]

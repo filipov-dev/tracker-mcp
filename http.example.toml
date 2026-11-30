@@ -1,0 +1,24 @@
+# Пример настроек tracker-mcp в HTTP-режиме для compose.yaml:
+#
+#   cp http.example.toml http.toml
+#   docker compose up --build -d
+#
+# Все поля необязательны, после изменения файла сервер нужно перезапустить.
+# Описание полей — docs/http.md. Токенов здесь нет: их передают агенты.
+
+# Внутри контейнера — все интерфейсы; compose.yaml публикует порт только на loopback.
+# Без Docker уберите эту строку: тогда сервер слушает только loopback.
+listen = "0.0.0.0:8766"
+
+# Имя сервиса — для других контейнеров сети (http://tracker-mcp:8766/mcp). Имя, под
+# которым сервер виден за reverse proxy, тоже добавьте сюда.
+allowed_hosts = ["tracker-mcp"]
+
+# Доступ: read, write или destructive.
+access = "read"
+
+# Наборы инструментов; без этого поля — наборы по умолчанию, ["all"] — все.
+# toolsets = ["issues", "queues"]
+
+# Закрепить сервер за организацией: org_id — Яндекс 360, cloud_org_id — Yandex Cloud.
+# org_id = "12345"

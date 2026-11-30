@@ -3,7 +3,7 @@
 //! Строится один раз при запуске из `tracker_api::spec::operations()` с учётом
 //! [`ServerOptions`]: инструменты выше `max_access` и вне включённых наборов не регистрируются,
 //! поэтому не видны в `tools/list` и не вызываются. Для незарегистрированных, но известных
-//! инструментов [`ToolRegistry::unavailable_reason`] объясняет, какой флаг их включает.
+//! инструментов [`ToolRegistry::unavailable_reason`] объясняет, что их включает.
 //!
 //! Без [`ServerOptions::local_machine`] (HTTP-режим) не регистрируются операции с файловыми
 //! аргументами (загрузка вложений) и операции с двоичным ответом (скачивание файлов): файлы
@@ -13,7 +13,7 @@
 //! фильтр ответа `jq` ([`crate::jq`]) у операций с JSON-ответом и обязательный аргумент
 //! `save_to` (куда сохранить файл) у операций с двоичным ответом.
 //!
-//! Кроме операций, всегда (независимо от `--toolsets`) регистрируются `api_search` (поиск по
+//! Кроме операций, всегда (независимо от наборов) регистрируются `api_search` (поиск по
 //! всем операциям, только чтение) и `api_request` (запрос к любому пути API в пределах уровня
 //! доступа сервера; аннотации — по максимальному уровню).
 //!
@@ -337,10 +337,14 @@ impl ToolRegistry {
                 ));
             }
             return Some(format!(
-                "tool `{name}` belongs to toolset `{}`, which is not enabled; ask the user to add \
-                 it to --toolsets (enabled: {})",
+                "tool `{name}` belongs to toolset `{}`, which is not enabled (enabled: {}): call \
+                 the same operation with `api_request` ({} {}), or ask the user to enable the \
+                 toolset {}",
                 op.toolset,
-                self.toolsets.join(", ")
+                self.toolsets.join(", "),
+                op.method.as_str(),
+                op.path,
+                settings_change(self.local_files),
             ));
         }
         None
@@ -487,42 +491,39 @@ pub fn access_name(access: AccessLevel) -> &'static str {
     }
 }
 
-/// Флаг сервера, который включает уровень доступа `access` в HTTP-режиме: там уровень
-/// задаёт оператор флагами `serve --http`.
-pub fn access_flag(access: AccessLevel) -> &'static str {
-    match access {
-        AccessLevel::Read => "no extra flag",
-        AccessLevel::Write => "--allow-write",
-        AccessLevel::Destructive => "--allow-destructive",
+/// Где настройки сервера: у локального (`local_machine`) — в профиле, его меняет
+/// `tracker-mcp ui`, в HTTP-режиме — в файле настроек сервера.
+pub fn settings_place(local_machine: bool) -> &'static str {
+    if local_machine {
+        "for the server's profile (`tracker-mcp ui`)"
+    } else {
+        "in the HTTP config file of the server"
     }
 }
 
-/// Что включает уровень `access`, коротко: для `enable_with` в `api_search`. Локальный
-/// сервер (`local_machine`) берёт права из профиля, HTTP-режим — из флагов.
-pub fn access_requirement(access: AccessLevel, local_machine: bool) -> String {
-    if local_machine {
-        format!(
-            "`{}` access for the server's profile (`tracker-mcp ui`)",
-            access_name(access)
-        )
-    } else {
-        access_flag(access).to_owned()
-    }
+/// Где пользователь меняет настройку и что перезапускает; фраза продолжает «allow …».
+pub fn settings_change(local_machine: bool) -> String {
+    format!(
+        "{} and restart the {}",
+        settings_place(local_machine),
+        if local_machine {
+            "MCP client"
+        } else {
+            "server"
+        }
+    )
 }
 
 /// Что пользователь делает, чтобы включить уровень `access`; фраза продолжает «Ask the user
-/// to …». У локального сервера (`local_machine`) права — настройка профиля: флаги регистрации
-/// их не расширяют, а на macOS повышение ещё и одобряется Touch ID. В HTTP-режиме уровень
-/// задают флаги `serve --http`.
+/// to …».
 pub fn access_hint(access: AccessLevel, local_machine: bool) -> String {
     match access {
         AccessLevel::Read => "keep the read-only access".to_owned(),
-        level if local_machine => format!(
-            "allow `{}` access for the server's profile with `tracker-mcp ui` and restart the \
-             MCP client",
-            access_name(level)
+        level => format!(
+            "allow `{}` access {}",
+            access_name(level),
+            settings_change(local_machine)
         ),
-        level => format!("restart the server with {}", access_flag(level)),
     }
 }
 
@@ -730,19 +731,27 @@ mod tests {
         let reason = write.unavailable_reason("delete_queue").unwrap();
         assert!(reason.contains("`destructive` access") && reason.contains("write access"));
 
-        // HTTP-режим: уровень задают флаги сервера.
+        // HTTP-режим: уровень задаёт файл настроек сервера.
         let remote = ToolRegistry::new(&ServerOptions {
             local_machine: false,
             ..options(AccessLevel::Read, None)
         })
         .unwrap();
         let reason = remote.unavailable_reason("create_issue").unwrap();
-        assert!(reason.contains("--allow-write"), "{reason}");
+        assert!(
+            reason.contains("allow `write` access in the HTTP config file"),
+            "{reason}"
+        );
+        assert!(!reason.contains("tracker-mcp ui"), "{reason}");
 
         let gaps = ToolRegistry::new(&options(AccessLevel::Read, Some(&["gaps"]))).unwrap();
         let reason = gaps.unavailable_reason("get_issue").unwrap();
         assert!(reason.contains("toolset `issues`"), "{reason}");
-        assert!(reason.contains("--toolsets"), "{reason}");
+        assert!(
+            reason.contains("`api_request` (GET /v3/issues/"),
+            "{reason}"
+        );
+        assert!(reason.contains("tracker-mcp ui"), "{reason}");
     }
 
     #[test]

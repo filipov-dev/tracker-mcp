@@ -15,6 +15,9 @@
 # Logs
 *.log
 
+# Local HTTP server settings (a copy of http.example.toml)
+/http.toml
+
 # Tool caches
 .cache/
 __pycache__/

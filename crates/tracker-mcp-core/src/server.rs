@@ -7,8 +7,7 @@
 //! Токен Tracker для вызова берётся из [`TokenSource`]: у stdio-сервера это токен клиента
 //! API из системного хранилища, у HTTP-сервера — токен текущего HTTP-запроса агента, который
 //! транспорт кладёт в расширения запроса MCP. Ядро не знает, как устроен HTTP: функцию
-//! извлечения токена передаёт бинарник. Организация — из клиента API (профиль или флаг
-//! сервера), а в HTTP-режиме — из того же запроса, если транспорт её передал.
+//! извлечения токена передаёт бинарник. Организация — из клиента API (профиль), а в HTTP-режиме — из того же запроса, если транспорт её передал.
 //!
 //! Состояние сессии — текущий реестр инструментов: в режиме динамических наборов
 //! (`ServerOptions::dynamic_toolsets`) `enable_toolset`/`disable_toolset` подменяют его снимок,
@@ -41,7 +40,7 @@ use crate::error::ToolError;
 use crate::files::FilePolicy;
 use crate::jq::{FILTER_INPUT_LIMIT, JqFilter, JqRunner, take_jq, takes_jq};
 use crate::redact::{redact_api_error, redact_message, redact_response};
-use crate::registry::{ToolKind, ToolRegistry, access_name};
+use crate::registry::{ToolKind, ToolRegistry, access_name, settings_change};
 use crate::request::build_request;
 use crate::response::{failure, response_text, success};
 
@@ -214,7 +213,7 @@ impl TrackerServer {
     ) -> Result<CallToolResult, ErrorData> {
         let registry = self.registry();
         let Some(tool) = registry.get(name) else {
-            // Известный, но выключенный инструмент: агенту объясняем, какой флаг нужен.
+            // Известный, но выключенный инструмент: агенту объясняем, что его включает.
             return match registry.unavailable_reason(name) {
                 Some(reason) => Ok(failure(&ToolError::new(reason))),
                 None => Err(ErrorData::invalid_params(
@@ -621,38 +620,24 @@ pub fn server_instructions(
     registry: &ToolRegistry,
     files: &FilePolicy,
 ) -> String {
-    // Локальный сервер берёт права из профиля (флаги регистрации их только сужают),
-    // HTTP-режим — из флагов `serve --http`.
-    let access = match (options.max_access, options.local_machine) {
-        (AccessLevel::Read, true) => {
+    let change = settings_change(options.local_machine);
+    let access = match options.max_access {
+        AccessLevel::Read => format!(
             "This server is read-only: only tools that read data are available. Tools that \
-             create or change data (issues, comments, transitions, links, worklogs) are enabled \
-             when the user allows `write` access for the server's profile, and tools that \
-             delete data with `destructive` access (the user does it with `tracker-mcp ui`, \
-             then restarts the client). If a task needs them, ask the user instead of looking \
+             create or change data (issues, comments, transitions, links, worklogs) need \
+             `write` access, and tools that delete data need `destructive` access: only the \
+             user can allow it {change}. If a task needs them, ask the user instead of looking \
              for workarounds."
-        }
-        (AccessLevel::Read, false) => {
-            "This server is read-only: only tools that read data are available. Tools that \
-             create or change data (issues, comments, transitions, links, worklogs) are enabled \
-             when the user starts the server with --allow-write, and tools that delete data \
-             with --allow-destructive. If a task needs them, ask the user instead of looking \
-             for workarounds."
-        }
-        (AccessLevel::Write, true) => {
+        ),
+        AccessLevel::Write => format!(
             "This server can read, create and change data, but not delete it: deleting tools \
-             need `destructive` access for the server's profile (`tracker-mcp ui`). Confirm \
-             changes with the user when they were not explicitly requested."
-        }
-        (AccessLevel::Write, false) => {
-            "This server can read, create and change data, but not delete it: deleting tools \
-             need the user to start the server with --allow-destructive. Confirm changes with \
-             the user when they were not explicitly requested."
-        }
-        (AccessLevel::Destructive, _) => {
-            "This server can read, change and delete data. Deleting is irreversible: confirm \
-             with the user before calling destructive tools unless they explicitly asked for it."
-        }
+             need `destructive` access, which only the user can allow {change}. Confirm changes \
+             with the user when they were not explicitly requested."
+        ),
+        AccessLevel::Destructive => "This server can read, change and delete data. Deleting is \
+             irreversible: confirm with the user before calling destructive tools unless they \
+             explicitly asked for it."
+            .to_owned(),
     };
     let token = if options.local_machine {
         format!(
@@ -680,7 +665,7 @@ pub fn server_instructions(
             "- Local files: file arguments (`file` for uploads, `save_to` for downloads) take a \
              path (absolute, or relative to the server's working directory) inside the allowed \
              directories: {roots}. Other paths are rejected; the user can allow more \
-             directories for the server's profile with `tracker-mcp ui`. Downloads never overwrite existing files.\n",
+             directories {change}. Downloads never overwrite existing files.\n",
             roots = files.describe_roots(),
         )
     } else {
@@ -704,7 +689,7 @@ pub fn server_instructions(
     } else {
         format!(
             "Enabled toolsets: {}; tools of other toolsets (and above the access level) are not \
-             registered, and calling them explains which flag enables them.",
+             registered, and calling them explains what enables them.",
             enabled.join(", ")
         )
     };
@@ -734,7 +719,7 @@ pub fn server_instructions(
          - Access: {access}\n\
          - Finding operations: `api_search` searches all Tracker API operations by words in \
          English or Russian (names, summaries, paths), including tools not enabled here, and \
-         tells which flag enables them. Use it when no listed tool fits. `api_request` calls \
+         tells what enables them. Use it when no listed tool fits. `api_request` calls \
          any API path (`/v3/...`, or `/v2/...` for methods that exist only there) within the \
          server's access level; toolsets do not limit it. Prefer the dedicated tool when it is \
          registered: it validates arguments and documents the schema.\n\
@@ -854,12 +839,14 @@ mod tests {
             ..ServerOptions::default()
         };
         let text = instructions(&remote, &FilePolicy::disabled());
-        for absent in ["auth login", "--allow-path", "allowed directories"] {
+        for absent in ["auth login", "tracker-mcp ui", "allowed directories"] {
             assert!(!text.contains(absent), "{absent}: {text}");
         }
         assert!(text.contains("HTTP mode"), "{text}");
         assert!(text.contains("`Authorization`"), "{text}");
-        assert!(text.contains("--allow-write"), "{text}");
-        assert!(!text.contains("tracker-mcp ui"), "{text}");
+        assert!(
+            text.contains("in the HTTP config file of the server"),
+            "{text}"
+        );
     }
 }

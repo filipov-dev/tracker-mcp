@@ -1,4 +1,4 @@
-//! `serve --http`: MCP-сервер через Streamable HTTP (`POST /mcp`).
+//! `serve --http-config`: MCP-сервер через Streamable HTTP (`POST /mcp`).
 //!
 //! Профилей и системного хранилища здесь нет. Каждый HTTP-запрос агента несёт его токен
 //! Tracker и, если сервер не закреплён за организацией, ID организации:
@@ -63,7 +63,7 @@ pub struct HttpOptions {
     pub allowed_hosts: Vec<String>,
     /// Допустимые `Origin` браузерных клиентов; пусто — любой присланный `Origin` отклоняется.
     pub allowed_origins: Vec<String>,
-    /// Организация сервера (`--org-id`, `--cloud-org-id`). Задана — запросам можно не
+    /// Организация сервера (`org_id`, `cloud_org_id` файла настроек). Задана — запросам можно не
     /// передавать заголовок организации, а другая организация в заголовке отклоняется.
     pub org: Option<OrgId>,
     /// Лимит тела запроса MCP, байт.
@@ -85,7 +85,7 @@ pub fn token_source() -> TokenSource {
     }))
 }
 
-/// Разрешённые `Host`: loopback-имена, конкретный адрес из `--listen` и `--allowed-host`.
+/// Разрешённые `Host`: loopback-имена, конкретный адрес `listen` и имена из `allowed_hosts`.
 pub fn allowed_hosts(listen: SocketAddr, extra: &[String]) -> Vec<String> {
     let mut hosts: Vec<String> = LOOPBACK_HOSTS.iter().map(|h| (*h).to_owned()).collect();
     let ip = listen.ip();
@@ -312,9 +312,9 @@ fn request_org(headers: &HeaderMap) -> Result<Option<OrgId>, Rejection> {
     Ok(Some(OrgId::from(&org)))
 }
 
-/// Организация вызова. Если сервер закреплён за организацией (`--org-id`), запрос может её
-/// не указывать или указать ту же; другая организация отклоняется: флаг сервера — решение
-/// оператора, которое агент не обходит заголовком.
+/// Организация вызова. Если сервер закреплён за организацией, запрос может её не указывать
+/// или указать ту же; другая организация отклоняется: это решение оператора, которое агент
+/// не обходит заголовком.
 fn resolve_org(request: Option<OrgId>, server: Option<&OrgId>) -> Result<OrgId, Rejection> {
     match (request, server) {
         (Some(request), Some(server)) if &request != server => Err(Rejection::OrgNotAllowed),
@@ -448,14 +448,14 @@ fn reject(rejection: Rejection) -> Response {
         Rejection::HostNotAllowed => (
             StatusCode::FORBIDDEN,
             "forbidden",
-            "Host header is not allowed: start the server with --allowed-host <name> for this \
-             name",
+            "Host header is not allowed: add this name to `allowed_hosts` in the HTTP config \
+             file of the server",
         ),
         Rejection::OriginNotAllowed => (
             StatusCode::FORBIDDEN,
             "forbidden",
-            "Origin header is not allowed: start the server with --allowed-origin <origin> for \
-             this browser client",
+            "Origin header is not allowed: add the origin of this browser client to \
+             `allowed_origins` in the HTTP config file of the server",
         ),
         Rejection::TokenMissing => (
             StatusCode::UNAUTHORIZED,
@@ -489,8 +489,8 @@ fn reject(rejection: Rejection) -> Response {
         Rejection::OrgNotAllowed => (
             StatusCode::FORBIDDEN,
             "organization_not_allowed",
-            "this server is bound to another Tracker organization (--org-id or --cloud-org-id); \
-             remove the organization header or use the server's organization",
+            "this server is bound to another Tracker organization (`org_id` or `cloud_org_id` in \
+             its HTTP config file); remove the organization header or use the server's organization",
         ),
     };
     let mut response = json_response(

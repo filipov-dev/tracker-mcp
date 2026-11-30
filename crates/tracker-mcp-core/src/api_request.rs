@@ -1,7 +1,7 @@
 //! Инструмент `api_request`: запрос к произвольному пути Tracker API.
 //!
 //! Это запасной выход для операций, которых нет среди сгенерированных инструментов или
-//! которые отключены наборами (`--toolsets` его не ограничивают). Границы безопасности
+//! которые отключены наборами (на него они не действуют). Границы безопасности
 //! те же, что у остальных инструментов:
 //!
 //! - путь только относительный, `/v2/…` или `/v3/…`, и проходит `validate_relative_path`;
@@ -571,7 +571,7 @@ mod tests {
         );
         assert!(message.contains("allow `destructive` access"), "{message}");
 
-        // HTTP-режим: уровень задают флаги сервера.
+        // HTTP-режим: уровень задаёт файл настроек сервера.
         let message = prepare(
             &args(json!({"method": "DELETE", "path": "/v3/queues/TEST"})),
             read,
@@ -580,7 +580,7 @@ mod tests {
         .unwrap_err()
         .message()
         .to_owned();
-        assert!(message.contains("--allow-destructive"), "{message}");
+        assert!(message.contains("in the HTTP config file"), "{message}");
 
         // Поиск через POST — чтение.
         for path in [

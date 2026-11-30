@@ -1,10 +1,12 @@
-# tracker-mcp в HTTP-режиме (serve --http).
+# tracker-mcp в HTTP-режиме (serve --http-config).
 #
 #   docker build -t tracker-mcp .
 #   docker run --rm -p 127.0.0.1:8766:8766 tracker-mcp
 #
 # Токен Tracker в образ не попадает: каждый агент передаёт свой в заголовке
 # Authorization каждого запроса (и организацию в X-Org-ID или X-Cloud-Org-ID).
+# Настройки — в /etc/tracker-mcp/http.toml: в образе только чтение на порту 8766, свой
+# файл монтируется вместо него (-v "$PWD/http.toml:/etc/tracker-mcp/http.toml:ro").
 # Подробности — docs/http.md.
 #
 # Бинарник собирается в Alpine статически (musl, без libdbus и OpenSSL), как бинарники
@@ -47,6 +49,9 @@ RUN apk add --no-cache ca-certificates \
 
 COPY --from=build /usr/local/bin/tracker-mcp /usr/local/bin/tracker-mcp
 RUN /usr/local/bin/tracker-mcp --version
+COPY docker/http.toml /etc/tracker-mcp/http.toml
+# Файл читает непривилегированный пользователь.
+RUN chmod -R a+rX /etc/tracker-mcp
 
 # Непривилегированный пользователь; файлов сервер не пишет, образ можно запускать read-only.
 USER 10001:10001
@@ -56,6 +61,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:8766/health || exit 1
 
 ENTRYPOINT ["/usr/local/bin/tracker-mcp"]
-# Внутри контейнера слушаем все интерфейсы; на хосте публикуйте порт только на loopback
-# (-p 127.0.0.1:8766:8766) или за TLS reverse proxy.
-CMD ["serve", "--http", "--listen", "0.0.0.0:8766"]
+# Внутри контейнера сервер слушает все интерфейсы; на хосте публикуйте порт только на
+# loopback (-p 127.0.0.1:8766:8766) или за TLS reverse proxy.
+CMD ["serve", "--http-config", "/etc/tracker-mcp/http.toml"]
