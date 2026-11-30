@@ -23,6 +23,10 @@ BIN_NAME="tracker-mcp"
 # release first. Filled in by the release pipeline; keep the markers.
 # @@RELEASES_BEGIN@@
 RELEASES='
+v0.4.0 tracker-mcp-v0.4.0-macos-universal.tar.gz cedf4ffcf3b8e2a6f4f71fda5b5d10ef91c11bb887edd8737ca05c806cd06ae1 https://github.com/filipov-dev/tracker-mcp/releases/download/v0.4.0/tracker-mcp-v0.4.0-macos-universal.tar.gz
+v0.4.0 tracker-mcp-v0.4.0-linux-x86_64.tar.gz 59d515540475f8906be52e44b4ca63d66ddf0c8f41eb760b23e08fea0d63aac7 https://github.com/filipov-dev/tracker-mcp/releases/download/v0.4.0/tracker-mcp-v0.4.0-linux-x86_64.tar.gz
+v0.4.0 tracker-mcp-v0.4.0-linux-aarch64.tar.gz a9f5775f660930c1f81b2ec939bfbb4f94e7804455693bdf761b139931aa733e https://github.com/filipov-dev/tracker-mcp/releases/download/v0.4.0/tracker-mcp-v0.4.0-linux-aarch64.tar.gz
+v0.4.0 SHA256SUMS - https://github.com/filipov-dev/tracker-mcp/releases/download/v0.4.0/SHA256SUMS
 v0.3.2 tracker-mcp-v0.3.2-macos-universal.tar.gz 703239dc38ad66cc35af48770a77e623665ba8ebbda8f2207ec3dcacaf371c1e https://github.com/filipov-dev/tracker-mcp/releases/download/v0.3.2/tracker-mcp-v0.3.2-macos-universal.tar.gz
 v0.3.2 tracker-mcp-v0.3.2-linux-x86_64.tar.gz 1097f91228f386eb7d52d52a24d7ccaaf4ca725ce1ec21201c5154eaf2b2023e https://github.com/filipov-dev/tracker-mcp/releases/download/v0.3.2/tracker-mcp-v0.3.2-linux-x86_64.tar.gz
 v0.3.2 tracker-mcp-v0.3.2-linux-aarch64.tar.gz 54308ab091d00d8911486cd51b8d0c3a9164b5a0fd4026f743db262125d835ae https://github.com/filipov-dev/tracker-mcp/releases/download/v0.3.2/tracker-mcp-v0.3.2-linux-aarch64.tar.gz
