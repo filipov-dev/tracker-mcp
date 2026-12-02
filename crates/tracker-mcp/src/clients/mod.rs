@@ -7,7 +7,9 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use clap::ValueEnum;
-use mcp_kit::registrations::serve_args;
+use mcp_kit::registrations::{ServerIdentity, serve_args};
+
+use crate::profiles::DEFAULT_PROFILE;
 
 /// Абсолютный путь к бинарнику для тестов. В Windows путь без буквы диска не абсолютный,
 /// поэтому `/usr/local/bin/...` там не годится.
@@ -24,6 +26,14 @@ pub const DEFAULT_SERVER_NAME: &str = "tracker";
 /// Имя исполняемого файла `tracker-mcp` без расширения: по нему узнаём свои записи в
 /// конфигурации клиентов.
 pub const EXE_STEM: &str = "tracker-mcp";
+
+/// Как `mcp_kit::registrations` узнаёт записи этого бинарника.
+pub const IDENTITY: ServerIdentity<'static> = ServerIdentity {
+    exe_stem: EXE_STEM,
+    default_profile: DEFAULT_PROFILE,
+    // `serve` не берёт профиль из окружения: такой переменной нет.
+    profile_env: "",
+};
 
 /// Максимальная длина имени сервера.
 const MAX_SERVER_NAME_LEN: usize = 64;
@@ -98,8 +108,8 @@ pub struct ServerSpec {
 }
 
 impl ServerSpec {
-    /// `exe` — абсолютный путь к бинарнику. Путь не канонизируется: при установке через
-    /// Homebrew symlink в `bin/` переживает обновление версии, а путь в `Cellar` — нет.
+    /// `exe` — абсолютный путь из [`mcp_kit::exe::registration_path`]: он не меняется после
+    /// обновления через Homebrew, поэтому записывается как есть.
     pub fn new(name: &str, exe: &Path, profile: &str) -> anyhow::Result<Self> {
         validate_server_name(name)?;
         if !exe.is_absolute() {

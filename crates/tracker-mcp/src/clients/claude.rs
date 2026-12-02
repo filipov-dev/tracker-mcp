@@ -4,11 +4,14 @@
 //! его CLI, чтобы не зависеть от внутреннего формата файлов и не задеть чужие записи.
 
 use std::io;
+use std::path::Path;
 use std::process::Command;
 
 use anyhow::{Context, bail};
+use mcp_kit::registrations::ConfigPaths;
+use mcp_kit::replacement::{self, ClaudeScope, NewEntry, Replacement};
 
-use super::{Scope, ServerSpec, is_own_command, shell_join};
+use super::{IDENTITY, Scope, ServerSpec, is_own_command, shell_join};
 use crate::ui::Ui;
 
 /// Имя исполняемого файла Claude Code CLI.
@@ -104,6 +107,43 @@ pub fn ensure_available(runner: &mut dyn CommandRunner) -> anyhow::Result<()> {
             "Claude Code CLI `{CLAUDE_PROGRAM}` was not found in PATH; install Claude Code first"
         ),
         Err(err) => Err(err).context("failed to run Claude Code CLI"),
+    }
+}
+
+/// Проверяет прежнюю запись до любых изменений. `true` — она уже запускает эту команду,
+/// менять нечего.
+///
+/// [`register`] заменяет запись целиком, а значения её переменных окружения программа не
+/// читает. Если новая запись потеряет переменные или конфигурацию не прочитать, это ошибка.
+/// В [`register`] такой проверки нет: `ui` проверяет переменные сам.
+pub fn is_up_to_date(paths: &ConfigPaths, scope: Scope, spec: &ServerSpec) -> anyhow::Result<bool> {
+    let name = spec.name.as_str();
+    let new = NewEntry {
+        scope: match scope {
+            Scope::User => ClaudeScope::User,
+            Scope::Project => ClaudeScope::Project,
+        },
+        name,
+        command: Path::new(&spec.command),
+        args: &spec.args,
+    };
+    match replacement::check(paths, &IDENTITY, new) {
+        Err(problem) => bail!(
+            "cannot check whether Claude Code already has MCP server `{name}`: {problem}. \
+             Nothing was changed: fix the file and re-run connect"
+        ),
+        Ok(Replacement::Allowed) => Ok(false),
+        Ok(Replacement::UpToDate) => Ok(true),
+        Ok(Replacement::LosesEnv(names)) => bail!(
+            "Claude Code MCP server `{name}` ({} scope) has environment variables ({}) that a \
+             new entry would lose, so nothing was changed. To keep them, change the command of \
+             this entry by hand to `{}`. Or remove the entry together with its variables: \
+             `{}`. Then re-run connect",
+            scope.as_str(),
+            names.join(", "),
+            spec.display(),
+            display(&remove_args(scope, name))
+        ),
     }
 }
 

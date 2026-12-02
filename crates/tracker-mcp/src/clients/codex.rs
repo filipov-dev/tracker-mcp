@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
-use toml_edit::{Array, DocumentMut, Item, Table, value};
+use toml_edit::{Array, DocumentMut, Item, Table, TableLike, Value};
 
 use super::{ServerSpec, is_own_command};
 use crate::ui::Ui;
@@ -45,9 +45,9 @@ pub struct PreviousEntry {
 }
 
 /// Записывает `command` и `args` сервера в документ. Остальные записи не меняются. Если
-/// `[mcp_servers.<имя>]` уже есть, она остаётся на своём месте (с комментариями над
-/// заголовком): у своей записи прочие ключи (`env`, таймауты, `enabled`) сохраняются, чужая
-/// заменяется целиком.
+/// запись `<имя>` уже есть (таблица `[mcp_servers.<имя>]` или встроенная `<имя> = { … }`),
+/// она остаётся на своём месте: у своей записи прочие ключи (`env`, таймауты, `enabled`) и
+/// комментарии сохраняются, чужая заменяется целиком.
 pub fn apply_entry(
     doc: &mut DocumentMut,
     spec: &ServerSpec,
@@ -63,48 +63,70 @@ pub fn apply_entry(
         .as_table_mut()
         .context("`mcp_servers` in the Codex config is not a table; edit it manually")?;
 
-    let mut args = Array::new();
-    for arg in &spec.args {
-        args.push(arg.as_str());
-    }
-
-    let previous = match servers.get_mut(&spec.name) {
-        Some(Item::Table(table)) => {
+    let Some(item) = servers.get_mut(&spec.name) else {
+        servers.insert(&spec.name, new_entry(spec));
+        return Ok(None);
+    };
+    let previous = match item.as_table_like_mut() {
+        Some(entry) => {
             let previous = PreviousEntry {
-                keys: table.iter().map(|(key, _)| key.to_owned()).collect(),
-                own: table
+                keys: entry.iter().map(|(key, _)| key.to_owned()).collect(),
+                own: entry
                     .get("command")
                     .and_then(Item::as_str)
                     .is_some_and(is_own_command),
             };
             if !previous.own {
-                table.clear();
+                entry.clear();
             }
-            table.insert("command", value(spec.command.as_str()));
-            table.insert("args", value(args));
-            Some(previous)
-        }
-        Some(other) => {
-            let previous = PreviousEntry {
-                keys: vec![format!("<{}>", other.type_name())],
-                own: false,
-            };
-            *other = Item::Table(new_entry(spec, args));
-            Some(previous)
+            set_command(entry, spec);
+            previous
         }
         None => {
-            servers.insert(&spec.name, Item::Table(new_entry(spec, args)));
-            None
+            let keys = vec![format!("<{}>", item.type_name())];
+            *item = new_entry(spec);
+            PreviousEntry { keys, own: false }
         }
     };
-    Ok(previous)
+    Ok(Some(previous))
 }
 
-fn new_entry(spec: &ServerSpec, args: Array) -> Table {
+fn new_entry(spec: &ServerSpec) -> Item {
     let mut table = Table::new();
-    table.insert("command", value(spec.command.as_str()));
-    table.insert("args", value(args));
-    table
+    set_command(&mut table, spec);
+    Item::Table(table)
+}
+
+/// Меняет в записи только `command` и `args`. Одинаковые значения не переписываются: у них
+/// остаётся своё форматирование.
+fn set_command(entry: &mut dyn TableLike, spec: &ServerSpec) {
+    if entry.get("command").and_then(Item::as_str) != Some(spec.command.as_str()) {
+        set_value(entry, "command", spec.command.as_str().into());
+    }
+    let same_args = entry
+        .get("args")
+        .and_then(Item::as_array)
+        .is_some_and(|args| {
+            args.iter()
+                .map(Value::as_str)
+                .eq(spec.args.iter().map(|arg| Some(arg.as_str())))
+        });
+    if !same_args {
+        set_value(entry, "args", Array::from_iter(&spec.args).into());
+    }
+}
+
+/// Меняет значение поля, сохраняя комментарий в его строке.
+fn set_value(entry: &mut dyn TableLike, key: &str, mut new: Value) {
+    match entry.get_mut(key).and_then(Item::as_value_mut) {
+        Some(old) => {
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
+        }
+        None => {
+            entry.insert(key, Item::Value(new));
+        }
+    }
 }
 
 /// Запись сервера в виде TOML для показа пользователю.
@@ -321,6 +343,70 @@ env = { SOME = "old-secret-value" }
 [profiles.fast]
 model = "gpt-5-mini"
 "#
+        );
+    }
+
+    #[test]
+    fn own_entry_keeps_its_other_fields_and_comments() {
+        let old = r#"# ours
+[mcp_servers.tracker]
+# installed by hand
+command = "/opt/homebrew/bin/tracker-mcp"  # path
+args = ["serve", "--profile", "codex", "--allow-write"]  # old flags
+startup_timeout_sec = 30  # slow disk
+enabled = false
+
+[mcp_servers.tracker.env]
+RUST_LOG = "info"  # logs
+"#;
+        let mut doc: DocumentMut = old.parse().unwrap();
+        assert!(apply_entry(&mut doc, &spec()).unwrap().unwrap().own);
+        assert_eq!(
+            doc.to_string(),
+            old.replace("/opt/homebrew", "/usr/local")
+                .replace(", \"--allow-write\"", "")
+        );
+
+        // Чужая запись заменяется целиком.
+        let foreign = old.replace("/opt/homebrew/bin/tracker-mcp", "npx");
+        let mut doc: DocumentMut = foreign.parse().unwrap();
+        assert!(!apply_entry(&mut doc, &spec()).unwrap().unwrap().own);
+        let text = doc.to_string();
+        for key in ["env", "startup_timeout_sec", "enabled"] {
+            assert!(!text.contains(key), "{text}");
+        }
+    }
+
+    /// Запись в виде встроенной таблицы — тоже запись, а не чужое значение.
+    #[test]
+    fn inline_entry_keeps_its_other_fields() {
+        let old = r#"[mcp_servers]
+tracker = { command = "/opt/homebrew/bin/tracker-mcp", args = [ "serve", "--profile", "codex" ], enabled = false, env = { RUST_LOG = "info" } }
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_path(dir.path());
+        fs::write(&path, old).unwrap();
+        let mut ui = ScriptedUi::default();
+        // Своя запись: с `--yes` меняется без вопроса.
+        assert!(register(&mut ui, dir.path(), &spec(), true).unwrap());
+        let updated = old.replace("/opt/homebrew", "/usr/local");
+        assert_eq!(fs::read_to_string(&path).unwrap(), updated);
+        assert!(ui.text().contains("keys: command, args, enabled, env"));
+        assert!(ui.text().contains("keeps the rest"), "{}", ui.text());
+
+        let foreign = updated.replace("/usr/local/bin/tracker-mcp", "npx");
+        fs::write(&path, &foreign).unwrap();
+        assert!(register(&mut ui, dir.path(), &spec(), true).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), foreign);
+        let mut ui = answers(&["y"]);
+        assert!(register(&mut ui, dir.path(), &spec(), false).unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("RUST_LOG"), "{text}");
+        let doc: DocumentMut = text.parse().unwrap();
+        let entry = doc["mcp_servers"]["tracker"].as_table_like().unwrap();
+        assert_eq!(
+            entry.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            ["command", "args"]
         );
     }
 

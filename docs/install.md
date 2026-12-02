@@ -73,7 +73,9 @@ brew update && brew upgrade filipov-dev/tap/tracker-mcp
 brew uninstall filipov-dev/tap/tracker-mcp
 ```
 
-На macOS `connect` записывает в конфигурацию клиента путь, по которому был запущен бинарник, не раскрывая символических ссылок. Если запускать его как `tracker-mcp` из `PATH` Homebrew, в записи окажется ссылка `…/bin/tracker-mcp`, и после `brew upgrade` клиенты запускают новую версию без повторного подключения. В Linux система сообщает программе путь внутри `Cellar` с номером версии, и после обновления он перестаёт работать: повторите `connect` (или нажмите `f` на вкладке Clients в `tracker-mcp ui`) либо один раз впишите в конфигурацию клиента путь, который печатает `command -v tracker-mcp`.
+`connect` и `ui` (`f`) на macOS и в Linux записывают в конфигурацию клиента ссылку Homebrew `…/bin/tracker-mcp`, а если её нет — `…/opt/tracker-mcp/bin/tracker-mcp`. После `brew upgrade` она ведёт на новую версию, повторять подключение не нужно. Если ни одна из этих ссылок не ведёт на запущенный бинарник, записывается его путь без замены.
+
+Прежние версии в Linux записывали путь внутри `Cellar` с номером версии, который после обновления перестаёт работать. Если в записи остался такой путь, один раз повторите `connect` с теми же параметрами или нажмите `f` на вкладке Clients в `tracker-mcp ui`. Запись Claude Code с переменными окружения исправьте вручную: `connect` и `f` её не меняют, а показывают нужную команду. В записях других клиентов замените путь на тот, что печатает `command -v tracker-mcp`.
 
 ## Готовый архив
 
@@ -170,6 +172,6 @@ cargo install --path crates/tracker-mcp
 ## Удаление
 
 1. Отключите сервер в клиентах: `claude mcp remove --scope user tracker`, таблица `[mcp_servers.tracker]` в `~/.codex/config.toml` или запись `tracker` в конфигурации другого клиента.
-2. Удалите токены и настройки профилей: `tracker-mcp auth logout --profile <профиль> --forget` для каждого профиля.
+2. Удалите одобрения прав, токены и настройки профилей: `tracker-mcp auth logout --profile <профиль> --forget` для каждого профиля.
 3. Отзовите токены: удалите OAuth-приложения агентов на <https://oauth.yandex.ru/> ([подробнее](oauth.md#отзыв-токена)).
 4. Удалите бинарник (`brew uninstall filipov-dev/tap/tracker-mcp` или файл из `PATH`) и, если осталась, папку `~/.config/tracker-mcp` (в Windows — `%APPDATA%\tracker-mcp`).
