@@ -3,7 +3,7 @@
 //! Исполнитель не зависит от таблицы операций: он принимает метод, относительный путь,
 //! query и тело ([`ApiRequest`]). Все сгенерированные инструменты и `api_request` работают
 //! через [`ApiClient::execute`]. Это граница безопасности:
-//! - путь проверяется [`validate_relative_path`] (только `/v2/...` и `/v3/...`) и
+//! - путь проверяется [`validate_request_path`] (только `/v2/...` и `/v3/...`) и
 //!   приклеивается к `base_url`, поэтому запрос не уходит на другой хост;
 //! - заголовки `Authorization` и `X-Org-ID`/`X-Cloud-Org-ID` формируются только здесь,
 //!   запрос не может их переопределить; заголовок авторизации помечен как чувствительный;
@@ -32,7 +32,7 @@ use tokio::io::AsyncWriteExt;
 use crate::iam::{IamError, IamTokens};
 use crate::token::ApiToken;
 
-pub use crate::path::{render_path, validate_relative_path};
+pub use crate::path::{render_path, validate_relative_path, validate_request_path};
 
 /// Базовый адрес публичного API Tracker. Пути запросов включают версию (`/v3/...`).
 pub const DEFAULT_BASE_URL: &str = "https://api.tracker.yandex.net";
@@ -692,7 +692,7 @@ impl ApiClient {
 
     /// Собирает URL: префикс пути из `base_url` + проверенный относительный путь + query.
     fn build_url(&self, path: &str, query: &[(String, String)]) -> Result<url::Url, ApiError> {
-        validate_relative_path(path)?;
+        validate_request_path(path)?;
 
         let mut url = self.config.base_url.clone();
         let prefix = url.path().trim_end_matches('/').to_string();
